@@ -1,0 +1,357 @@
+[
+  {
+    "id": "pepper_flow",
+    "type": "tab",
+    "label": "Pepper IoT",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "mqtt_in",
+    "type": "mqtt in",
+    "z": "pepper_flow",
+    "name": "Pepper Telemetry",
+    "topic": "farm/pepper/telemetry",
+    "qos": "0",
+    "datatype": "auto",
+    "broker": "mqtt_broker",
+    "nl": false,
+    "rap": false,
+    "rh": 0,
+    "x": 180,
+    "y": 120,
+    "wires": [
+      [
+        "parse_fn",
+        "ui_table"
+      ]
+    ]
+  },
+  {
+    "id": "parse_fn",
+    "type": "function",
+    "z": "pepper_flow",
+    "name": "Parse + Alerts",
+    "func": "// msg.payload expected: {node,t,rh,soil,leaf}\nlet p;\ntry { p = (typeof msg.payload === 'string') ? JSON.parse(msg.payload) : msg.payload; } catch(e){ node.warn('Bad JSON'); return null; }\nif (!p) return null;\n// enrich\np.ts = new Date();\nconst alerts = [];\nif (p.soil !== undefined && p.soil < 25) alerts.push('Soil low (<25%)');\nif (p.rh !== undefined && p.rh > 85 && p.leaf !== undefined && p.leaf > 60) alerts.push('Fungal risk');\nmsg.alerts = alerts;\nmsg.payload = p;\n// for Influx\nmsg.measurement = 'pepper';\nmsg.tags = { node: p.node || 'pepper-1' };\nmsg.fields = {\n  t: Number(p.t),\n  rh: Number(p.rh),\n  soil: Number(p.soil),\n  leaf: Number(p.leaf)\n};\nreturn [msg, {payload: {ts:p.ts, node:p.node, alerts}}];",
+    "outputs": 2,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 420,
+    "y": 120,
+    "wires": [
+      [
+        "influx_out",
+        "ui_gauges",
+        "ui_chart"
+      ],
+      [
+        "ui_alerts"
+      ]
+    ]
+  },
+  {
+    "id": "influx_out",
+    "type": "influxdb out",
+    "z": "pepper_flow",
+    "influxdb": "influx_cfg",
+    "name": "Influx v2: farm/pepper",
+    "measurement": "pepper",
+    "precision": "",
+    "retentionPolicy": "",
+    "database": "",
+    "retentionPolicyV18Flux": "",
+    "org": "local",
+    "bucket": "farm",
+    "x": 710,
+    "y": 80,
+    "wires": []
+  },
+  {
+    "id": "http_in",
+    "type": "http in",
+    "z": "pepper_flow",
+    "name": "/api/latest",
+    "url": "/api/latest",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 150,
+    "y": 220,
+    "wires": [
+      [
+        "influx_query"
+      ]
+    ]
+  },
+  {
+    "id": "influx_query",
+    "type": "influxdb in",
+    "z": "pepper_flow",
+    "influxdb": "influx_cfg",
+    "name": "Last 50",
+    "query": "from(bucket: \\\"farm\\\")\\n  |> range(start: -7d)\\n  |> filter(fn: (r) => r._measurement == \\\"pepper\\\")\\n  |> sort(columns:[\\\"_time\\\"], desc:true)\\n  |> limit(n:50)",
+    "rawOutput": true,
+    "precision": "",
+    "retentionPolicy": "",
+    "retentionPolicyV18Flux": "",
+    "org": "local",
+    "x": 370,
+    "y": 220,
+    "wires": [
+      [
+        "http_fmt"
+      ]
+    ]
+  },
+  {
+    "id": "http_fmt",
+    "type": "function",
+    "z": "pepper_flow",
+    "name": "Format JSON",
+    "func": "const rows = msg.payload || [];\nconst out = {};\nfor (const r of rows) {\n  const t = r._time;\n  const key = t;\n  out[key] = out[key] || { ts: t, node: r.node };\n  out[key][r._field] = r._value;\n}\nmsg.payload = Object.values(out).sort((a,b)=> new Date(b.ts)-new Date(a.ts));\nreturn msg;",
+    "x": 560,
+    "y": 220,
+    "wires": [
+      [
+        "http_out"
+      ]
+    ]
+  },
+  {
+    "id": "http_out",
+    "type": "http response",
+    "z": "pepper_flow",
+    "name": "",
+    "statusCode": "",
+    "headers": {},
+    "x": 730,
+    "y": 220,
+    "wires": []
+  },
+  {
+    "id": "ui_gauges",
+    "type": "ui_group",
+    "z": "pepper_flow",
+    "name": "Live Gauges",
+    "tab": "ui_tab",
+    "order": 1,
+    "disp": true,
+    "width": "12",
+    "collapse": false
+  },
+  {
+    "id": "ui_chart_grp",
+    "type": "ui_group",
+    "z": "pepper_flow",
+    "name": "Chart",
+    "tab": "ui_tab",
+    "order": 2,
+    "disp": true,
+    "width": "12",
+    "collapse": false
+  },
+  {
+    "id": "ui_tab",
+    "type": "ui_tab",
+    "z": "",
+    "name": "Pepper Farm",
+    "icon": "dashboard",
+    "order": 1
+  },
+  {
+    "id": "ui_temp",
+    "type": "ui_gauge",
+    "z": "pepper_flow",
+    "name": "Air Temp (\u00b0C)",
+    "group": "ui_gauges",
+    "order": 1,
+    "width": 3,
+    "height": 3,
+    "gtype": "gage",
+    "title": "Air Temp (\u00b0C)",
+    "label": "\u00b0C",
+    "format": "{{value}}",
+    "min": 0,
+    "max": 50,
+    "colors": [
+      "#00b500",
+      "#e6e600",
+      "#ca3838"
+    ],
+    "seg1": "",
+    "seg2": "",
+    "x": 740,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "ui_rh",
+    "type": "ui_gauge",
+    "z": "pepper_flow",
+    "name": "RH (%)",
+    "group": "ui_gauges",
+    "order": 2,
+    "width": 3,
+    "height": 3,
+    "gtype": "gage",
+    "title": "RH (%)",
+    "label": "%",
+    "format": "{{value}}",
+    "min": 0,
+    "max": 100,
+    "colors": [
+      "#00b500",
+      "#e6e600",
+      "#ca3838"
+    ],
+    "seg1": "",
+    "seg2": "",
+    "x": 930,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "ui_soil",
+    "type": "ui_gauge",
+    "z": "pepper_flow",
+    "name": "Soil Moisture (%)",
+    "group": "ui_gauges",
+    "order": 3,
+    "width": 3,
+    "height": 3,
+    "gtype": "gage",
+    "title": "Soil Moisture (%)",
+    "label": "%",
+    "format": "{{value}}",
+    "min": 0,
+    "max": 100,
+    "colors": [
+      "#ca3838",
+      "#e6e600",
+      "#00b500"
+    ],
+    "seg1": "",
+    "seg2": "",
+    "x": 1140,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "ui_leaf",
+    "type": "ui_gauge",
+    "z": "pepper_flow",
+    "name": "Leaf Wetness (%)",
+    "group": "ui_gauges",
+    "order": 4,
+    "width": 3,
+    "height": 3,
+    "gtype": "gage",
+    "title": "Leaf Wetness (%)",
+    "label": "%",
+    "format": "{{value}}",
+    "min": 0,
+    "max": 100,
+    "colors": [
+      "#00b500",
+      "#e6e600",
+      "#ca3838"
+    ],
+    "seg1": "",
+    "seg2": "",
+    "x": 1360,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "ui_chart",
+    "type": "ui_chart",
+    "z": "pepper_flow",
+    "name": "Last hour",
+    "group": "ui_chart_grp",
+    "order": 1,
+    "width": 12,
+    "height": 6,
+    "label": "Last hour",
+    "chartType": "line",
+    "legend": "true",
+    "xformat": "HH:mm",
+    "interpolate": "linear",
+    "nodata": "Waiting\u2026",
+    "dot": false,
+    "ymin": "0",
+    "ymax": "100",
+    "removeOlder": "1",
+    "removeOlderPoints": "",
+    "removeOlderUnit": "3600",
+    "cutout": 0,
+    "useOneColor": false,
+    "x": 940,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "ui_alerts",
+    "type": "ui_toast",
+    "z": "pepper_flow",
+    "position": "top right",
+    "displayTime": "5",
+    "highlight": "",
+    "outputs": 0,
+    "ok": "OK",
+    "cancel": "",
+    "topic": "",
+    "name": "Alerts",
+    "x": 760,
+    "y": 180,
+    "wires": []
+  },
+  {
+    "id": "ui_table",
+    "type": "ui_text",
+    "z": "pepper_flow",
+    "group": "ui_chart_grp",
+    "order": 2,
+    "width": 12,
+    "height": 1,
+    "name": "Last payload",
+    "label": "Last payload",
+    "format": "{{msg.payload}}",
+    "layout": "col-center",
+    "x": 410,
+    "y": 180,
+    "wires": []
+  },
+  {
+    "id": "mqtt_broker",
+    "type": "mqtt-broker",
+    "name": "Local Mosquitto",
+    "broker": "mosquitto",
+    "port": "1883",
+    "clientid": "",
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true
+  },
+  {
+    "id": "influx_cfg",
+    "type": "influxdb",
+    "hostname": "http://influxdb:8086",
+    "port": "8086",
+    "protocol": "http",
+    "database": "",
+    "name": "Influx v2",
+    "usetls": false,
+    "tls": "",
+    "influxdbVersion": "2.0",
+    "url": "http://influxdb:8086",
+    "rejectUnauthorized": true,
+    "credentials": {
+      "token": "REPLACE_WITH_INFLUX_TOKEN"
+    }
+  }
+]
